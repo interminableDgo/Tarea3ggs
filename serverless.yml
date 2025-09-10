@@ -1,0 +1,212 @@
+service: mobile-banking-hybrid-cloud
+
+provider:
+  name: aws
+  runtime: nodejs18.x
+  region: us-east-1
+  stage: ${opt:stage, 'dev'}
+  environment:
+    NODE_ENV: ${self:provider.stage}
+    AWS_REGION: ${self:provider.region}
+  iamRoleStatements:
+    - Effect: Allow
+      Action:
+        - dynamodb:Query
+        - dynamodb:Scan
+        - dynamodb:GetItem
+        - dynamodb:PutItem
+        - dynamodb:UpdateItem
+        - dynamodb:DeleteItem
+      Resource: "arn:aws:dynamodb:${self:provider.region}:*:table/*"
+    - Effect: Allow
+      Action:
+        - s3:GetObject
+        - s3:PutObject
+        - s3:DeleteObject
+      Resource: "arn:aws:s3:::mobile-banking-*/*"
+    - Effect: Allow
+      Action:
+        - kms:Decrypt
+        - kms:Encrypt
+        - kms:GenerateDataKey
+      Resource: "*"
+
+functions:
+  # Autenticación
+  auth:
+    handler: src/functions/auth.handler
+    events:
+      - http:
+          path: /auth/{proxy+}
+          method: ANY
+          cors: true
+    environment:
+      FUNCTION_TYPE: auth
+      JWT_SECRET: ${env:JWT_SECRET}
+      MONGODB_URI: ${env:MONGODB_URI}
+
+  # Operaciones de cuenta
+  account:
+    handler: src/functions/account.handler
+    events:
+      - http:
+          path: /account/{proxy+}
+          method: ANY
+          cors: true
+    environment:
+      FUNCTION_TYPE: account
+      JWT_SECRET: ${env:JWT_SECRET}
+      MONGODB_URI: ${env:MONGODB_URI}
+
+  # Transferencias
+  transfers:
+    handler: src/functions/transfers.handler
+    events:
+      - http:
+          path: /transfers/{proxy+}
+          method: ANY
+          cors: true
+    environment:
+      FUNCTION_TYPE: transfers
+      JWT_SECRET: ${env:JWT_SECRET}
+      MONGODB_URI: ${env:MONGODB_URI}
+
+  # Notificaciones
+  notifications:
+    handler: src/functions/notifications.handler
+    events:
+      - http:
+          path: /notifications/{proxy+}
+          method: ANY
+          cors: true
+    environment:
+      FUNCTION_TYPE: notifications
+      JWT_SECRET: ${env:JWT_SECRET}
+      MONGODB_URI: ${env:MONGODB_URI}
+
+  # Procesamiento de pagos
+  payments:
+    handler: src/functions/payments.handler
+    events:
+      - http:
+          path: /payments/{proxy+}
+          method: ANY
+          cors: true
+    environment:
+      FUNCTION_TYPE: payments
+      JWT_SECRET: ${env:JWT_SECRET}
+      MONGODB_URI: ${env:MONGODB_URI}
+
+  # Reportes y analytics
+  reports:
+    handler: src/functions/reports.handler
+    events:
+      - http:
+          path: /reports/{proxy+}
+          method: ANY
+    environment:
+      FUNCTION_TYPE: reports
+      JWT_SECRET: ${env:JWT_SECRET}
+      MONGODB_URI: ${env:MONGODB_URI}
+
+plugins:
+  - serverless-dotenv-plugin
+  - serverless-offline
+
+resources:
+  Resources:
+    # DynamoDB Tables
+    UsersTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:service}-users-${self:provider.stage}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: userId
+            AttributeType: S
+          - AttributeName: email
+            AttributeType: S
+        KeySchema:
+          - AttributeName: userId
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          - IndexName: EmailIndex
+            KeySchema:
+              - AttributeName: email
+                KeyType: HASH
+            Projection:
+              ProjectionType: ALL
+
+    AccountsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:service}-accounts-${self:provider.stage}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: accountId
+            AttributeType: S
+          - AttributeName: userId
+            AttributeType: S
+        KeySchema:
+          - AttributeName: accountId
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          - IndexName: UserIndex
+            KeySchema:
+              - AttributeName: userId
+                KeyType: HASH
+            Projection:
+              ProjectionType: ALL
+
+    TransactionsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:service}-transactions-${self:provider.stage}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: transactionId
+            AttributeType: S
+          - AttributeName: accountId
+            AttributeType: S
+          - AttributeName: timestamp
+            AttributeType: S
+        KeySchema:
+          - AttributeName: transactionId
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          - IndexName: AccountIndex
+            KeySchema:
+              - AttributeName: accountId
+                KeyType: HASH
+              - AttributeName: timestamp
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+
+    # S3 Bucket para documentos
+    DocumentsBucket:
+      Type: AWS::S3::Bucket
+      Properties:
+        BucketName: ${self:service}-documents-${self:provider.stage}
+        VersioningConfiguration:
+          Status: Enabled
+        PublicAccessBlockConfiguration:
+          BlockPublicAcls: true
+          BlockPublicPolicy: true
+          IgnorePublicAcls: true
+          RestrictPublicBuckets: true
+
+    # KMS Key para encriptación
+    EncryptionKey:
+      Type: AWS::KMS::Key
+      Properties:
+        Description: Encryption key for mobile banking data
+        KeyPolicy:
+          Version: '2012-10-17'
+          Statement:
+            - Sid: Enable IAM User Permissions
+              Effect: Allow
+              Principal:
+                AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root'
+              Action: 'kms:*'
+              Resource: '*'
